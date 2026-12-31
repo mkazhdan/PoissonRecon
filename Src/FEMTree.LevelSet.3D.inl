@@ -119,12 +119,11 @@ public:
 			EKeyValues eKeyValues;
 			VKeyValues vKeyValues;
 
-#ifdef SANITIZED_PR
 			Pointer( std::atomic< char > ) cSet;
+#ifdef SANITIZED_PR
 			Pointer( std::atomic< char > ) eSet;
 			Pointer( std::atomic< char > ) fSet;
 #else // !SANITIZED_PR
-			Pointer( char ) cSet;
 			Pointer( char ) eSet;
 			Pointer( char ) fSet;
 #endif // SANITIZED_PR
@@ -134,12 +133,11 @@ public:
 				vKeyValues.resize( ThreadPool::NumThreads() );
 				eKeyValues.resize( ThreadPool::NumThreads() );
 				fKeyValues.resize( ThreadPool::NumThreads() );
-#ifdef SANITIZED_PR
 				cSet = NullPointer( std::atomic< char > );
+#ifdef SANITIZED_PR
 				eSet = NullPointer( std::atomic< char > );
 				fSet = NullPointer( std::atomic< char > );
 #else // !SANITIZED_PR
-				cSet = NullPointer( char );
 				eSet = NullPointer( char );
 				fSet = NullPointer( char );
 #endif // SANITIZED_PR
@@ -147,12 +145,11 @@ public:
 
 			~Scratch( void )
 			{
-#ifdef SANITIZED_PR
 				DeletePointer( cSet );
+#ifdef SANITIZED_PR
 				DeletePointer( eSet );
 				DeletePointer( fSet );
 #else // !SANITIZED_PR
-				FreePointer( cSet );
 				FreePointer( eSet );
 				FreePointer( fSet );
 #endif // SANITIZED_PR
@@ -163,15 +160,15 @@ public:
 				for( size_t i=0 ; i<vKeyValues.size() ; i++ ) vKeyValues[i].clear();
 				for( size_t i=0 ; i<eKeyValues.size() ; i++ ) eKeyValues[i].clear();
 				for( size_t i=0 ; i<fKeyValues.size() ; i++ ) fKeyValues[i].clear();
-#ifdef SANITIZED_PR
 				DeletePointer( cSet );
-				DeletePointer( eSet );
-				DeletePointer( fSet );
 				if( cellIndices.counts[0] )
 				{
 					cSet = NewPointer< std::atomic< char > >( cellIndices.counts[0] );
 					for( unsigned int i=0 ; i<cellIndices.counts[0] ; i++ ) cSet[i] = 0;
 				}
+#ifdef SANITIZED_PR
+				DeletePointer( eSet );
+				DeletePointer( fSet );
 				if( cellIndices.counts[1] )
 				{
 					eSet = NewPointer< std::atomic< char > >( cellIndices.counts[1] );
@@ -183,14 +180,8 @@ public:
 					for( unsigned int i=0 ; i<cellIndices.counts[2] ; i++ ) fSet[i] = 0;
 				}
 #else // !SANITIZED_PR
-				FreePointer( cSet );
 				FreePointer( eSet );
 				FreePointer( fSet );
-				if( cellIndices.counts[0] )
-				{
-					cSet = AllocPointer< char >( cellIndices.counts[0] );
-					memset( cSet , 0 , sizeof( char ) * cellIndices.counts[0] );
-				}
 				if( cellIndices.counts[1] )
 				{
 					eSet = AllocPointer< char >( cellIndices.counts[1] );
@@ -907,7 +898,8 @@ public:
 #else // !SANITIZED_PR
 						node_index_type vIndex = cIndices[_c.index];
 #endif // SANITIZED_PR
-						if( !sScratch.cSet[vIndex] )
+						// The flag publishes the corner value to other threads, so it needs acquire/release ordering on weakly ordered CPUs such as ARM
+						if( !sScratch.cSet[vIndex].load( std::memory_order_acquire ) )
 						{
 							if( sValues.cornerGradients )
 							{
@@ -931,7 +923,7 @@ public:
 								else                        sValues.cornerValues[vIndex] = tree.template _getCornerValues< Real , 0 >(  neighborKey , leaf , c.index , coefficients , coarseCoefficients , evaluator , tree._maxDepth , isInterior )[0];
 #endif // SANITIZED_PR
 							}
-							sScratch.cSet[vIndex] = 1;
+							sScratch.cSet[vIndex].store( 1 , std::memory_order_release );
 						}
 #ifdef SANITIZED_PR
 						squareValues[_c.index] = ReadAtomic( sValues.cornerValues[ vIndex ] );
@@ -955,7 +947,7 @@ public:
 							_sValues.cornerValues[_vIndex] = sValues.cornerValues[vIndex];
 							if( _sValues.cornerGradients ) _sValues.cornerGradients[_vIndex] = sValues.cornerGradients[vIndex];
 #endif // SANITIZED_PR
-							_sScratch.cSet[_vIndex] = 1;
+							_sScratch.cSet[_vIndex].store( 1 , std::memory_order_release );
 						}
 					}
 					sValues.mcIndices[ i - sValues.cellIndices.nodeOffset ] = HyperCube::Cube< Dim-1 >::MCIndex( squareValues , isoValue );

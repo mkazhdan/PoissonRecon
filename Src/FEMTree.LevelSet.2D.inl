@@ -88,11 +88,10 @@ public:
 			EKeyValues eKeyValues;
 			VKeyValues vKeyValues;
 
-#ifdef SANITIZED_PR
 			Pointer( std::atomic< char > ) cSet;
+#ifdef SANITIZED_PR
 			Pointer( std::atomic< char > ) eSet;
 #else // !SANITIZED_PR
-			Pointer( char ) cSet;
 			Pointer( char ) eSet;
 #endif // SANITIZED_PR
 
@@ -101,22 +100,20 @@ public:
 				vKeyValues.resize( ThreadPool::NumThreads() );
 				eKeyValues.resize( ThreadPool::NumThreads() );
 				fKeyValues.resize( ThreadPool::NumThreads() );
-#ifdef SANITIZED_PR
 				cSet = NullPointer( std::atomic< char > );
+#ifdef SANITIZED_PR
 				eSet = NullPointer( std::atomic< char > );
 #else // !SANITIZED_PR
-				cSet = NullPointer( char );
 				eSet = NullPointer( char );
 #endif // SANITIZED_PR
 			}
 
 			~Scratch( void )
 			{
-#ifdef SANITIZED_PR
 				DeletePointer( cSet );
+#ifdef SANITIZED_PR
 				DeletePointer( eSet );
 #else // !SANITIZED_PR
-				FreePointer( cSet );
 				FreePointer( eSet );
 #endif // SANITIZED_PR
 			}
@@ -126,27 +123,21 @@ public:
 				for( size_t i=0 ; i<vKeyValues.size() ; i++ ) vKeyValues[i].clear();
 				for( size_t i=0 ; i<eKeyValues.size() ; i++ ) eKeyValues[i].clear();
 				for( size_t i=0 ; i<fKeyValues.size() ; i++ ) fKeyValues[i].clear();
-#ifdef SANITIZED_PR
 				DeletePointer( cSet );
-				DeletePointer( eSet );
 				if( cellIndices.counts[0] )
 				{
 					cSet = NewPointer< std::atomic< char > >( cellIndices.counts[0] );
 					for( unsigned int i=0 ; i<cellIndices.counts[0] ; i++ ) cSet[i] = 0;
 				}
+#ifdef SANITIZED_PR
+				DeletePointer( eSet );
 				if( cellIndices.counts[1] )
 				{
 					eSet = NewPointer< std::atomic< char > >( cellIndices.counts[1] );
 					for( unsigned int i=0 ; i<cellIndices.counts[1] ; i++ ) eSet[i] = 0;
 				}
 #else // !SANITIZED_PR
-				FreePointer( cSet );
 				FreePointer( eSet );
-				if( cellIndices.counts[0] )
-				{
-					cSet = AllocPointer< char >( cellIndices.counts[0] );
-					memset( cSet , 0 , sizeof( char ) * cellIndices.counts[0] );
-				}
 				if( cellIndices.counts[1] )
 				{
 					eSet = AllocPointer< char >( cellIndices.counts[1] );
@@ -527,11 +518,7 @@ public:
 	{
 		static const unsigned int FEMDegrees[] = { FEMSignature< FEMSigs >::Degree ... };
 		SliceValues& sValues = sliceValues[depth];
-#ifdef SANITIZED_PR
 		Pointer( std::atomic< char > ) cornerSet = scratchValues[depth].cSet;
-#else // !SANITIZED_PR
-		Pointer( char ) cornerSet = scratchValues[depth].cSet;
-#endif // SANITIZED_PR
 		bool useBoundaryEvaluation = false;
 		for( int d=0 ; d<Dim ; d++ ) if( FEMDegrees[d]==0 || ( FEMDegrees[d]==1 && sValues.cornerGradients ) ) useBoundaryEvaluation = true;
 		std::vector< ConstPointSupportKey< UIntPack< FEMSignature< FEMSigs >::Degree ... > > > neighborKeys( ThreadPool::NumThreads() );
@@ -560,7 +547,8 @@ public:
 					{
 						// Grab the global corner index, and if its value hasn't been set yet get the values (and gradients) and store them
 						node_index_type vIndex = cIndices[c.index];
-						if( !cornerSet[vIndex] )
+						// The flag publishes the corner value to other threads, so it needs acquire/release ordering on weakly ordered CPUs such as ARM
+						if( !cornerSet[vIndex].load( std::memory_order_acquire ) )
 						{
 							if( sValues.cornerGradients )
 							{
@@ -574,7 +562,7 @@ public:
 								if( useBoundaryEvaluation ) sValues.cornerValues[vIndex] = tree.template _getCornerValues< Real , 0 >( bNeighborKey , leaf , c.index , coefficients , coarseCoefficients , evaluator , tree._maxDepth , isInterior )[0];
 								else                        sValues.cornerValues[vIndex] = tree.template _getCornerValues< Real , 0 >(  neighborKey , leaf , c.index , coefficients , coarseCoefficients , evaluator , tree._maxDepth , isInterior )[0];
 							}
-							cornerSet[vIndex] = 1;
+							cornerSet[vIndex].store( 1 , std::memory_order_release );
 						}
 						squareValues[c.index] = sValues.cornerValues[ vIndex ];
 
@@ -586,16 +574,12 @@ public:
 						{
 							node = node->parent , _depth--;
 							SliceValues& _sValues = sliceValues[_depth];
-#ifdef SANITIZED_PR
 							Pointer( std::atomic< char > ) _cornerSet = scratchValues[_depth].cSet;
-#else // !SANITIZED_PR
-							Pointer( char ) _cornerSet = scratchValues[_depth].cSet;
-#endif // SANITIZED_PR
 							const typename LevelSetExtraction::FullCellIndexData< Dim >::template CellIndices<0> &_cIndices = _sValues.cellIndices.template indices<0>( node );
 							node_index_type _vIndex = _cIndices[c.index];
 							_sValues.cornerValues[_vIndex] = sValues.cornerValues[vIndex];
 							if( _sValues.cornerGradients ) _sValues.cornerGradients[_vIndex] = sValues.cornerGradients[vIndex];
-							_cornerSet[_vIndex] = 1;
+							_cornerSet[_vIndex].store( 1 , std::memory_order_release );
 						}
 					}
 
