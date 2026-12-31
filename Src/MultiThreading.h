@@ -146,7 +146,8 @@ namespace PoissonRecon
 #endif // _OPENMP
 			else if( pType==ParallelType::ASYNC )
 			{
-				static std::vector< std::future< void > > futures;
+				// Not static: if an iteration throws, destroying the futures waits for the threads still using this stack frame
+				std::vector< std::future< void > > futures;
 				futures.resize( numThreads-1 );
 				for( unsigned int t=1 ; t<numThreads ; t++ ) futures[t-1] = std::async( std::launch::async , ThreadFunction , t );
 				ThreadFunction( 0 );
